@@ -1,0 +1,11 @@
+# Rust
+wasm/target/
+
+# Node
+web/node_modules/
+web/dist/
+
+# wasm-pack の生成物（CI でビルドする）
+web/src/dwg-parser/
+
+.DS_Store
