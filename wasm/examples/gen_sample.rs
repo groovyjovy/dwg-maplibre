@@ -2,7 +2,9 @@
 //! 実行: cargo run --example gen_sample -- <出力パス>
 
 use acadrust::document::CadDocument;
-use acadrust::entities::{Arc, Circle, EntityType, Insert, Line, LwPolyline, Text};
+use acadrust::entities::{
+    Arc, AttributeEntity, Circle, EntityType, Insert, Line, LwPolyline, Text, XLine,
+};
 use acadrust::entities::lwpolyline::LwVertex;
 use acadrust::tables::{BlockRecord, Layer};
 use acadrust::types::{Color, Vector3};
@@ -87,12 +89,26 @@ fn main() -> acadrust::Result<()> {
         rec.entity_handles.push(sh);
     }
 
-    for (x, y, rot) in [(2000.0, 2000.0, 0.0), (7500.0, 3000.0, 0.6)] {
+    for (i, (x, y, rot)) in [(2000.0, 2000.0, 0.0), (7500.0, 3000.0, 0.6)]
+        .into_iter()
+        .enumerate()
+    {
         let mut ins = Insert::new("TABLE", Vector3::new(x, y, 0.0));
         ins = ins.with_rotation(rot);
         ins.common.layer = "FURNITURE".to_string();
+        // ブロック属性（機器番号タグ）。座標は WCS
+        let mut attr =
+            AttributeEntity::new("NO".to_string(), format!("T-{:02}", i + 1));
+        attr.insertion_point = Vector3::new(x - 300.0, y + 600.0, 0.0);
+        attr.height = 200.0;
+        attr.common.layer = "TEXT".to_string();
+        ins.attributes.push(attr);
         doc.add_entity(EntityType::Insert(ins))?;
     }
+
+    // 未対応エンティティのレポート確認用（XLine = 無限線）
+    let xline = XLine::new(Vector3::new(0.0, 3000.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    doc.add_entity(EntityType::XLine(xline))?;
 
     // テキスト
     let mut label = Text::new();

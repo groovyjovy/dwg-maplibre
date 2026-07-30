@@ -14,8 +14,12 @@ web/    Vite + MapLibre のビューア
 ```
 
 - **エンティティ対応**: LINE / ARC / CIRCLE / (LW)POLYLINE / ELLIPSE / SPLINE /
-  HATCH / MTEXT / TEXT / DIMENSION / INSERT（ブロック参照、ネスト・配列対応）など。
+  HATCH / MTEXT / TEXT / DIMENSION / LEADER / MLINE / MESH 系 /
+  INSERT（ブロック参照、ネスト・配列・属性タグ対応）など。
   複合エンティティは acadrust の `explode()` でプリミティブに分解。
+- **未対応の可視化**: 描画できなかったエンティティ（IMAGE / 3DSOLID / WIPEOUT /
+  XLINE など）は型別に集計して警告として報告。acadrust のパーサ通知
+  （未実装セクション・復旧済みエラー）も警告に転送。
 - **レイヤ**: 色（ByLayer / ByBlock 解決済み）とレイヤ名を保持。off / frozen レイヤは除外。
 - **CRS 非対応**: DWG に座標参照系はないものとし、図面中心を任意の経緯度
   （初期値: 東京駅）に配置する。
@@ -70,6 +74,8 @@ cargo run --example check_extract -- ../web-sample.dwg # 抽出結果のサマ�
 
 ## 既知の制限
 
+- RasterImage（貼り付け画像）・Wipeout・3D ソリッド・Table・Underlay・Xref は
+  未対応（読み込み時に型別件数を警告表示）
 - OCS（extrusion）は法線 z ≈ -1 のミラーのみ対応（一般の傾いた法線は未対応）
 - 線種（破線など）・線幅は未反映
 - MTEXT の書式（改行・インライン書式）は acadrust の explode に依存

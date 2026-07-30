@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DWG → MapLibre ビューア 教科書</title>
+<style>
+  :root {
+    --rust-bg: #fdf1e7; --rust-bd: #d97a2b; --rust-tx: #8a4a12;
+    --js-bg: #e9f1fd;   --js-bd: #3b82f6;   --js-tx: #1d4ed8;
+    --data-bg: #e9f7ef; --data-bd: #2f9e5f; --data-tx: #1a6b3c;
+    --ext-bg: #f1f3f5;  --ext-bd: #868e96;  --ext-tx: #495057;
+    --ink: #212529; --sub: #6b7280; --line: #d9dee4;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: var(--ink); line-height: 1.9; background: #fafaf8;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 48px 24px 120px; }
+  h1 { font-size: 26px; margin-bottom: 8px; }
+  .lead { color: var(--sub); margin-bottom: 40px; font-size: 14px; }
+  h2 {
+    font-size: 20px; margin: 64px 0 16px; padding: 8px 14px;
+    border-left: 5px solid var(--ink); background: #f1f0ec;
+  }
+  h3 { font-size: 16px; margin: 32px 0 8px; }
+  p { margin: 12px 0; }
+  code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.88em; background: #eeedea; padding: 1px 6px; border-radius: 4px;
+  }
+  pre {
+    background: #2b2b33; color: #e8e8ef; padding: 16px 20px; border-radius: 8px;
+    overflow-x: auto; font-size: 13px; line-height: 1.7; margin: 16px 0;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+  table { border-collapse: collapse; margin: 16px 0; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 8px 12px; text-align: left; }
+  th { background: #f1f0ec; }
+  .fig {
+    background: #fff; border: 1px solid var(--line); border-radius: 10px;
+    padding: 24px; margin: 20px 0; overflow-x: auto;
+  }
+  .fig-caption { text-align: center; color: var(--sub); font-size: 13px; margin-top: 12px; }
+  .note {
+    background: #fffbe6; border: 1px solid #e6d47a; border-radius: 8px;
+    padding: 12px 16px; margin: 16px 0; font-size: 14px;
+  }
+  .toc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px 28px; }
+  .toc ol { margin-left: 20px; }
+  .toc a { color: var(--js-tx); text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  /* ---- 凡例 ---- */
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; margin: 8px 0 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .chip { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+
+  /* ---- パイプライン図（横並びボックス） ---- */
+  .pipeline { display: flex; align-items: stretch; gap: 0; flex-wrap: wrap; row-gap: 18px; }
+  .pbox {
+    border: 2px solid; border-radius: 8px; padding: 10px 14px; min-width: 132px;
+    font-size: 13px; text-align: center; display: flex; flex-direction: column; justify-content: center;
+  }
+  .pbox b { font-size: 13.5px; }
+  .pbox small { color: var(--sub); font-size: 11.5px; line-height: 1.5; display: block; margin-top: 4px; }
+  .parrow {
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    padding: 0 6px; color: var(--sub); font-size: 11px; min-width: 74px; text-align: center;
+  }
+  .parrow::after { content: "▶"; color: #adb5bd; font-size: 15px; margin-top: 2px; }
+  .rust { background: var(--rust-bg); border-color: var(--rust-bd); color: var(--rust-tx); }
+  .js   { background: var(--js-bg);   border-color: var(--js-bd);   color: var(--js-tx); }
+  .data { background: var(--data-bg); border-color: var(--data-bd); color: var(--data-tx); }
+  .ext  { background: var(--ext-bg);  border-color: var(--ext-bd);  color: var(--ext-tx); }
+
+  svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+  svg text { font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  svg .mono { font-family: ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>DWG → MapLibre ビューア 教科書</h1>
+<p class="lead">
+  DWG ファイルをブラウザ内でパースし、MapLibre GL JS の地図に重ねるまでの全体像。<br>
+  対象コード: <code>wasm/src/lib.rs</code>（約440行）+ <code>web/src/main.js</code>（約380行）
+</p>
+
+<div class="toc">
+  <b>目次</b>
+  <ol>
+    <li><a href="#ch1">全体データフロー — 2つの世界の役割分担</a></li>
+    <li><a href="#ch2">DWG のデータモデル — 図形のオブジェクトデータベース</a></li>
+    <li><a href="#ch3">Block と Insert — CAD 版のコンポーネントシステム</a></li>
+    <li><a href="#ch4">Rust 側 — emit() の再帰でグラフを平坦化する</a></li>
+    <li><a href="#ch5">座標変換 — 図面単位から経緯度へ</a></li>
+    <li><a href="#ch6">JS 側 — 4つの状態と refresh() の一本道</a></li>
+    <li><a href="#ch7">MapLibre のレイヤ構成と操作の配線</a></li>
+  </ol>
+</div>
+
+<!-- ================================================================ -->
+<h2 id="ch1">1. 全体データフロー — 2つの世界の役割分担</h2>
+
+<p>
+  システムは「<b>Rust/WASM の世界</b>（図面をプリミティブに潰す）」と
+  「<b>JS の世界</b>(地理的な配置と描画)」に分かれる。
+  境界を越えるのは <b>図面単位のままの JSON</b> ただ1つで、これが設計の要になっている。
+</p>
+
+<div class="fig">
+  <div class="pipeline">
+    <div class="pbox ext"><b>DWG ファイル</b><small>非公開バイナリ<br>R13〜R2018</small></div>
+    <div class="parrow">File API<br>ArrayBuffer</div>
+    <div class="pbox rust"><b>parse_dwg()</b><small>acadrust でパース<br>explode + Insert 展開</small></div>
+    <div class="parrow">JSON<br>（図面単位）</div>
+    <div class="pbox data"><b>drawing</b><small>lines / texts / points<br>bounds / layers</small></div>
+    <div class="parrow">refresh()<br>座標変換</div>
+    <div class="pbox js"><b>GeoJSON ×3</b><small>経緯度に変換済み</small></div>
+    <div class="parrow">setData()</div>
+    <div class="pbox ext"><b>MapLibre GL JS</b><small>+ 地理院タイル</small></div>
+  </div>
+  <div class="legend">
+    <span><span class="chip" style="background:var(--rust-bg);border:2px solid var(--rust-bd)"></span>Rust / WASM</span>
+    <span><span class="chip" style="background:var(--js-bg);border:2px solid var(--js-bd)"></span>JavaScript</span>
+    <span><span class="chip" style="background:var(--data-bg);border:2px solid var(--data-bd)"></span>データ</span>
+    <span><span class="chip" style="background:var(--ext-bg);border:2px solid var(--ext-bd)"></span>外部 / 入出力</span>
+  </div>
+  <div class="fig-caption">図 1-1: 全体データフロー</div>
+</div>
+
+<p>実行タイミングが2段階に分かれていることが重要:</p>
+<table>
+  <tr><th>処理</th><th>実行されるタイミング</th><th>コスト</th></tr>
+  <tr><td>WASM パース（DWG → JSON）</td><td><b>ファイル読み込み時の1回だけ</b></td><td>重い（パース + 全展開）</td></tr>
+  <tr><td>座標変換（JSON → GeoJSON）</td><td>単位変更・移動・回転の<b>たびに毎回</b></td><td>軽い（座標に行列を掛けるだけ）</td></tr>
+</table>
+<p>
+  だからドラッグ中に毎フレーム <code>refresh()</code> を呼んでも間に合う。
+  Rust 側が経緯度を知らない（= 図面単位のまま返す）のは、この再実行を安くするための意図的な設計。
+</p>
+
+<!-- ================================================================ -->
+<h2 id="ch2">2. DWG のデータモデル — 図形のオブジェクトデータベース</h2>
+
+<p>
+  <code>reader.read()</code> が返す <code>CadDocument</code> は「図形オブジェクトの
+  グラフをシリアライズしたデータベース」。すべてのオブジェクトが<b>ハンドル</b>
+  （ファイル内で一意な ID）を持ち、相互参照はハンドル経由で行われる。
+</p>
+
+<div class="fig">
+<svg viewBox="0 0 840 430" font-size="13">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#868e96"/>
+    </marker>
+  </defs>
+  <!-- CadDocument 外枠 -->
+  <rect x="10" y="10" width="820" height="410" rx="10" fill="#fff" stroke="#adb5bd" stroke-width="1.5"/>
+  <text x="28" y="38" font-weight="bold" font-size="15">CadDocument</text>
+
+  <!-- header -->
+  <rect x="28" y="56" width="240" height="64" rx="6" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+  <text x="44" y="80" font-weight="bold">header</text>
+  <text x="44" y="102" font-size="11.5" fill="#495057">図面全体の設定値（数百個）</text>
+
+  <!-- tables -->
+  <rect x="28" y="136" width="240" height="264" rx="6" fill="#fbf7ef" stroke="#c9a227" stroke-width="1.5"/>
+  <text x="44" y="160" font-weight="bold">tables（名前付き資源）</text>
+  <rect x="44" y="176" width="208" height="56" rx="5" fill="#fff" stroke="#c9a227"/>
+  <text x="56" y="197" font-weight="bold" font-size="12.5">layers</text>
+  <text x="56" y="216" font-size="11" fill="#495057">名前・色・off/frozen</text>
+  <rect x="44" y="244" width="208" height="88" rx="5" fill="#fff" stroke="#c9a227"/>
+  <text x="56" y="265" font-weight="bold" font-size="12.5">block_records ★</text>
+  <text x="56" y="284" font-size="11" fill="#495057">ブロック定義の一覧。</text>
+  <text x="56" y="301" font-size="11" fill="#495057">各定義は所属エンティティの</text>
+  <text x="56" y="318" font-size="11" fill="#495057">ハンドル列を持つ</text>
+  <rect x="44" y="344" width="208" height="40" rx="5" fill="#fff" stroke="#c9a227"/>
+  <text x="56" y="369" font-size="11.5" fill="#495057">線種・文字スタイル・寸法…</text>
+
+  <!-- entities -->
+  <rect x="300" y="56" width="290" height="344" rx="6" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="1.5"/>
+  <text x="316" y="80" font-weight="bold">entities（フラットなリスト）</text>
+  <g font-size="12" class="mono">
+    <rect x="316" y="96"  width="258" height="30" rx="4" fill="#fff" stroke="#8fce9f"/><text x="328" y="116">#41 LwPolyline  layer=WALL</text>
+    <rect x="316" y="132" width="258" height="30" rx="4" fill="#fff" stroke="#8fce9f"/><text x="328" y="152">#42 Line        layer=WALL</text>
+    <rect x="316" y="168" width="258" height="30" rx="4" fill="#fff" stroke="#8fce9f"/><text x="328" y="188">#43 Arc         layer=DOOR</text>
+    <rect x="316" y="204" width="258" height="30" rx="4" fill="#fff" stroke="#e8873a" stroke-width="2"/><text x="328" y="224">#48 Insert → "TABLE"</text>
+    <rect x="316" y="240" width="258" height="30" rx="4" fill="#fff" stroke="#e8873a" stroke-width="2"/><text x="328" y="260">#49 Insert → "TABLE"</text>
+    <rect x="316" y="276" width="258" height="30" rx="4" fill="#fff" stroke="#8fce9f"/><text x="328" y="296">#4A Text "リビング…"</text>
+    <rect x="316" y="318" width="258" height="30" rx="4" fill="#f8f9fa" stroke="#ced4da" stroke-dasharray="4 3"/><text x="328" y="338" fill="#868e96">#45 Circle（ブロック定義側）</text>
+    <rect x="316" y="354" width="258" height="30" rx="4" fill="#f8f9fa" stroke="#ced4da" stroke-dasharray="4 3"/><text x="328" y="374" fill="#868e96">#46 LwPolyline（同上）</text>
+  </g>
+
+  <!-- 1エンティティの構造 -->
+  <rect x="620" y="56" width="196" height="240" rx="6" fill="#fff" stroke="var(--ext-bd)" stroke-width="1.5"/>
+  <text x="636" y="80" font-weight="bold" font-size="13">エンティティ1個の中身</text>
+  <rect x="636" y="94" width="164" height="96" rx="5" fill="var(--ext-bg)" stroke="var(--ext-bd)"/>
+  <text x="648" y="114" font-weight="bold" font-size="12">EntityCommon（共通）</text>
+  <text x="648" y="134" font-size="11.5">handle（一意ID）</text>
+  <text x="648" y="152" font-size="11.5">layer / color / 線種</text>
+  <text x="648" y="170" font-size="11.5">owner_handle（所有者）</text>
+  <rect x="636" y="200" width="164" height="80" rx="5" fill="var(--data-bg)" stroke="var(--data-bd)"/>
+  <text x="648" y="220" font-weight="bold" font-size="12">型ごとの幾何</text>
+  <text x="648" y="240" font-size="11.5">Line: 始点・終点</text>
+  <text x="648" y="258" font-size="11.5">Arc: 中心・半径・角度</text>
+  <text x="648" y="276" font-size="11.5">Text: 位置・文字・高さ…</text>
+
+  <!-- 参照矢印 -->
+  <path d="M 574 254 C 620 254, 600 310, 300 315" fill="none" stroke="#e8873a" stroke-width="1.6" marker-end="url(#ar)" opacity="0.85"/>
+  <text x="560" y="308" font-size="11" fill="#8a4a12">block_records["TABLE"] の</text>
+  <text x="560" y="324" font-size="11" fill="#8a4a12">entity_handles が指す</text>
+</svg>
+<div class="fig-caption">図 2-1: CadDocument の構造。破線の #45/#46 はブロック定義に属し、直接は描画されない</div>
+</div>
+
+<div class="note">
+  <b>ポイント:</b> CAD には「図形の入れ子」の概念が基本なく、entities はフラット。
+  構造化の唯一の仕組みが次章の Block / Insert。またリストには
+  <b>ブロック定義の中身やペーパー空間の図形も混在している</b>ため、
+  そのまま描画すると部品定義が原点付近に重なって描かれてしまう（4章のフィルタリングで除外）。
+</div>
+
+<!-- ================================================================ -->
+<h2 id="ch3">3. Block と Insert — CAD 版のコンポーネントシステム</h2>
+
+<p>
+  <b>Block</b> = 名前付き図形グループの<b>定義</b>（1回だけ記述、それ自体は描画されない）。<br>
+  <b>Insert</b> = その定義への<b>参照 + 配置情報</b>（挿入点・スケール・回転）。
+  SVG の <code>&lt;symbol&gt;</code> / <code>&lt;use&gt;</code>、あるいは関数定義と呼び出しの関係と同じ。
+</p>
+
+<div class="fig">
+<svg viewBox="0 0 840 330" font-size="13">
+  <defs>
+    <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d97a2b"/>
+    </marker>
+  </defs>
+  <!-- 定義側 -->
+  <rect x="20" y="30" width="250" height="270" rx="10" fill="var(--rust-bg)" stroke="var(--rust-bd)" stroke-width="2"/>
+  <text x="40" y="60" font-weight="bold">Block 定義 "TABLE"</text>
+  <text x="40" y="80" font-size="11.5" fill="#8a4a12">ローカル座標系（原点中心）に1回だけ定義</text>
+  <!-- 定義の絵 -->
+  <g transform="translate(145, 185)">
+    <rect x="-70" y="-70" width="140" height="140" fill="none" stroke="#d97a2b" stroke-width="2.5"/>
+    <circle cx="0" cy="0" r="52" fill="none" stroke="#d97a2b" stroke-width="2.5"/>
+    <circle cx="0" cy="0" r="2.5" fill="#8a4a12"/>
+    <text x="6" y="14" font-size="10.5" fill="#8a4a12" class="mono">(0,0)</text>
+  </g>
+
+  <!-- インスタンス側 -->
+  <rect x="360" y="30" width="460" height="270" rx="10" fill="#fff" stroke="var(--data-bd)" stroke-width="2"/>
+  <text x="380" y="60" font-weight="bold">モデル空間（*Model_Space）</text>
+  <!-- insert 1 -->
+  <g transform="translate(480, 200)">
+    <rect x="-42" y="-42" width="84" height="84" fill="none" stroke="#2f9e5f" stroke-width="2"/>
+    <circle cx="0" cy="0" r="31" fill="none" stroke="#2f9e5f" stroke-width="2"/>
+  </g>
+  <text x="428" y="272" font-size="11" class="mono" fill="#1a6b3c">Insert @(2000,2000) 回転0°</text>
+  <!-- insert 2 -->
+  <g transform="translate(690, 150) rotate(-34)">
+    <rect x="-42" y="-42" width="84" height="84" fill="none" stroke="#2f9e5f" stroke-width="2"/>
+    <circle cx="0" cy="0" r="31" fill="none" stroke="#2f9e5f" stroke-width="2"/>
+  </g>
+  <text x="620" y="248" font-size="11" class="mono" fill="#1a6b3c">Insert @(7500,3000) 回転34°</text>
+
+  <!-- 参照矢印 -->
+  <path d="M 272 150 C 330 130, 360 150, 432 168" fill="none" stroke="#d97a2b" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ar2)"/>
+  <path d="M 272 120 C 380 60, 520 70, 630 108" fill="none" stroke="#d97a2b" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ar2)"/>
+  <text x="310" y="105" font-size="12" fill="#8a4a12" font-weight="bold">ハンドル参照（実体は共有）</text>
+</svg>
+<div class="fig-caption">図 3-1: 定義は1つ、Insert が2つ。図形の実体データはファイル内に1セットしかない</div>
+</div>
+
+<h3>再帰と、モデル空間の正体</h3>
+<p>
+  ブロック定義の中に Insert を入れられるので、「机 = 天板 + 椅子ブロック×4」のような
+  <b>入れ子が普通に存在する</b>。さらに、モデル空間そのものが <code>*Model_Space</code>
+  という名前の特殊ブロックであり、「図面本体」も「部品定義」も同じ仕組みの上にある。
+</p>
+
+<h3>継承の慣例（ここを知らないと色がバグる）</h3>
+<table>
+  <tr><th>ブロック内の図形の状態</th><th>Insert で配置されたときの解決</th></tr>
+  <tr><td>レイヤ <code>"0"</code> に描かれている</td><td><b>Insert 側のレイヤ</b>を継承する</td></tr>
+  <tr><td>色が <code>ByBlock</code></td><td><b>Insert 側の色</b>になる</td></tr>
+  <tr><td>色が <code>ByLayer</code></td><td>（継承後の）<b>レイヤの色</b>になる</td></tr>
+</table>
+<p>
+  部品を作る側は配置先を決め打ちせず、使う側が Insert のレイヤ・色で制御する——
+  React の props 経由のスタイル注入に近い運用思想。実装は
+  <code>effective_layer()</code> / <code>effective_color()</code>（<code>wasm/src/lib.rs:155,162</code>）。
+</p>
+
+<!-- ================================================================ -->
+<h2 id="ch4">4. Rust 側 — emit() の再帰でグラフを平坦化する</h2>
+
+<p>
+  Rust 側の仕事は一言でいうと<b>「参照グラフを根から辿って、純粋な線分の列にコンパイルする」</b>こと。
+  エントリポイント <code>extract()</code>（<code>wasm/src/lib.rs:375</code>）は
+  2段階で動く。
+</p>
+
+<div class="fig">
+<svg viewBox="0 0 840 552" font-size="12.5">
+  <defs>
+    <marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#495057"/>
+    </marker>
+  </defs>
+  <g text-anchor="middle">
+    <!-- start -->
+    <rect x="330" y="10" width="180" height="40" rx="20" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="420" y="35">extract(doc)</text>
+    <path d="M420 50 v 24" stroke="#495057" stroke-width="1.5" marker-end="url(#ar3)"/>
+
+    <!-- filter -->
+    <rect x="270" y="74" width="300" height="52" rx="8" fill="#fff" stroke="#495057" stroke-width="1.5"/>
+    <text x="420" y="96">モデル空間フィルタ:</text>
+    <text x="420" y="114" font-size="11.5">他ブロック所有のハンドル集合を作って除外</text>
+    <path d="M420 126 v 24" stroke="#495057" stroke-width="1.5" marker-end="url(#ar3)"/>
+
+    <!-- loop -->
+    <rect x="300" y="150" width="240" height="40" rx="8" fill="#fff" stroke="#495057" stroke-width="1.5"/>
+    <text x="420" y="175">各エンティティで emit() を呼ぶ</text>
+    <path d="M420 190 v 24" stroke="#495057" stroke-width="1.5" marker-end="url(#ar3)"/>
+
+    <!-- emit 本体 -->
+    <rect x="60" y="214" width="720" height="330" rx="10" fill="#fdfcfa" stroke="var(--rust-bd)" stroke-width="2"/>
+    <text x="420" y="240" font-weight="bold" font-size="14" fill="#8a4a12">emit(entity, xf, ctx, depth)　※ xf = 累積アフィン変換, ctx = 親レイヤ・親色</text>
+
+    <!-- 前処理 -->
+    <rect x="250" y="256" width="340" height="40" rx="8" fill="#fff" stroke="#adb5bd"/>
+    <text x="420" y="274" font-size="11.5">invisible？ 非表示レイヤ？ → その場で return</text>
+    <text x="420" y="290" font-size="11.5">レイヤ継承・色解決（ByLayer / ByBlock）</text>
+    <path d="M420 296 v 22" stroke="#495057" stroke-width="1.5" marker-end="url(#ar3)"/>
+
+    <!-- match 分岐 -->
+    <path d="M420 318 l 96 34 l -96 34 l -96 -34 z" fill="#fffbe6" stroke="#c9a227" stroke-width="1.5"/>
+    <text x="420" y="357" font-weight="bold">match 型は?</text>
+
+    <!-- 左: プリミティブ -->
+    <path d="M324 352 H 180 V 396" stroke="#495057" stroke-width="1.5" fill="none" marker-end="url(#ar3)"/>
+    <text x="240" y="344" font-size="11.5" fill="#495057">Line / Arc / Point / Text</text>
+    <rect x="90" y="396" width="180" height="112" rx="8" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="1.5"/>
+    <text x="180" y="420" font-weight="bold" fill="#1a6b3c">末端: 出力に積む</text>
+    <text x="180" y="444" font-size="11.5">xf を座標に適用</text>
+    <text x="180" y="464" font-size="11.5">Arc は折れ線に分割</text>
+    <text x="180" y="484" font-size="11.5">bounds を更新</text>
+
+    <!-- 中: Insert -->
+    <path d="M420 386 V 396" stroke="#495057" stroke-width="1.5" fill="none" marker-end="url(#ar3)"/>
+    <text x="452" y="394" font-size="11.5" fill="#495057">Insert</text>
+    <rect x="330" y="396" width="180" height="112" rx="8" fill="var(--rust-bg)" stroke="var(--rust-bd)" stroke-width="1.5"/>
+    <text x="420" y="420" font-weight="bold" fill="#8a4a12">ブロック展開</text>
+    <text x="420" y="444" font-size="11.5">block_records から定義を引く</text>
+    <text x="420" y="464" font-size="11.5">配置変換を xf に compose</text>
+    <text x="420" y="484" font-size="11.5">子エンティティごとに…</text>
+
+    <!-- 右: その他 -->
+    <path d="M516 352 H 660 V 396" stroke="#495057" stroke-width="1.5" fill="none" marker-end="url(#ar3)"/>
+    <text x="606" y="344" font-size="11.5" fill="#495057">それ以外ぜんぶ</text>
+    <rect x="570" y="396" width="180" height="112" rx="8" fill="#eef" stroke="#7c83f6" stroke-width="1.5"/>
+    <text x="660" y="420" font-weight="bold" fill="#4338ca">explode() で分解</text>
+    <text x="660" y="444" font-size="11.5">ポリライン・円・楕円・</text>
+    <text x="660" y="464" font-size="11.5">スプライン・ハッチ・寸法…</text>
+    <text x="660" y="484" font-size="11.5">→ Line/Arc/Text の列に</text>
+
+    <!-- 再帰矢印 -->
+    <path d="M 420 508 C 420 540, 420 560, 300 560 C 130 560, 100 400, 240 335"
+          fill="none" stroke="#d97a2b" stroke-width="2.2" stroke-dasharray="7 4" marker-end="url(#ar3)" opacity="0"/>
+    <path d="M 420 508 v 26 h -220 v -26" fill="none" stroke="#d97a2b" stroke-width="2" stroke-dasharray="7 4"/>
+    <path d="M 660 508 v 26 h -240" fill="none" stroke="#7c83f6" stroke-width="2" stroke-dasharray="7 4"/>
+    <path d="M 420 534 v -10" stroke="none"/>
+    <text x="420" y="530" font-size="12" font-weight="bold" fill="#8a4a12">↑ 子要素ごとに emit() を再帰呼び出し（depth+1、上限8）</text>
+  </g>
+</svg>
+<div class="fig-caption">図 4-1: emit() のフローチャート（<code>wasm/src/lib.rs:206</code>）。3分岐のうち2つが自分自身に戻る</div>
+</div>
+
+<h3>再帰に引き回される2つの文脈</h3>
+<table>
+  <tr><th>文脈</th><th>中身</th><th>何のため</th></tr>
+  <tr>
+    <td><code>Xf</code>（<code>lib.rs:60</code>）</td>
+    <td>2×2 行列 + 平行移動</td>
+    <td>ネストした Insert の配置変換を <code>compose()</code> で累積。回転付きブロックの中の回転付きブロック、が正しく描ける</td>
+  </tr>
+  <tr>
+    <td><code>ctx</code>（親レイヤ・親色）</td>
+    <td><code>(&str, (u8,u8,u8))</code></td>
+    <td>3章の継承規則の実装。レイヤ"0"の置換、ByBlock 色の解決</td>
+  </tr>
+</table>
+
+<div class="note">
+  <b>explode() という割り切り:</b> DWG には41種類のエンティティがあるが、自前で幾何を処理するのは
+  Line / Arc / Point / Text / Insert の5種だけ。残りは acadrust の <code>explode()</code> に
+  「プリミティブへの分解」を任せ、返ってきた子に対して再帰する。
+  対応漏れがなく、コード量も激減する。
+</div>
+
+<!-- ================================================================ -->
+<h2 id="ch5">5. 座標変換 — 図面単位から経緯度へ</h2>
+
+<p>
+  DWG のモデル空間座標は<b>ただの数値</b>で、CRS も単位も持たない。
+  そこで「単位はユーザーが選ぶ」「図面中心をアンカー経緯度に置く」と割り切り、
+  1点あたり以下の5ステップで変換する（<code>makeProjector()</code>, <code>web/src/main.js:62</code>）。
+</p>
+
+<div class="fig">
+  <div class="pipeline">
+    <div class="pbox data"><b>(x, y)</b><small>図面単位<br>例: (10000, 6000)</small></div>
+    <div class="parrow">① 中心を引く</div>
+    <div class="pbox js"><b>(dx, dy)</b><small>中心からの相対<br>(5000, 3000)</small></div>
+    <div class="parrow">② × unitMeters</div>
+    <div class="pbox js"><b>メートル</b><small>mm なら ×0.001<br>(5m, 3m)</small></div>
+    <div class="parrow">③ 回転行列</div>
+    <div class="pbox js"><b>回転済み m</b><small>メートル空間で回す<br>（歪まない）</small></div>
+    <div class="parrow">④÷(m/度) ⑤+anchor</div>
+    <div class="pbox data"><b>(lng, lat)</b><small>経緯度</small></div>
+  </div>
+  <div class="fig-caption">図 5-1: 座標変換パイプライン。②の係数を差し替えるだけで mm/cm/m を切り替えられる</div>
+</div>
+
+<pre><code>// ④ の換算係数（局所平面近似）
+経度方向: 1度 ≈ 111320 × cos(anchor.lat) メートル   // 緯度が高いほど短い
+緯度方向: 1度 ≈ 110574 メートル                      // ほぼ一定</code></pre>
+
+<h3>球面を無視して大丈夫な理由</h3>
+<p>
+  これは図面中心を接点とする<b>局所平面近似</b>で、地球の丸みは考慮していない。
+  それでも表示が破綻しないのは、Web メルカトルが<b>正角図法</b>（局所的に形と縦横比が保存される）
+  だから。図面もベースマップも同じ倍率で一緒に拡大されるため、「図面上の10mの壁」と
+  「地図上の10mの建物」は画面上で同じ長さになる。誤差は建物・敷地スケールで 0.1〜0.3%
+  （線の太さ以下）、数十km スパンの図面で初めて目に見えてくる。
+</p>
+
+<!-- ================================================================ -->
+<h2 id="ch6">6. JS 側 — 4つの状態と refresh() の一本道</h2>
+
+<p>
+  UI がいろいろあるように見えて、状態は4変数だけ。そして<b>どの操作も最終的に
+  <code>refresh()</code>（<code>web/src/main.js:230</code>）に合流する</b>。
+</p>
+
+<div class="fig">
+<svg viewBox="0 0 840 460" font-size="12.5">
+  <defs>
+    <marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3b82f6"/>
+    </marker>
+  </defs>
+
+  <!-- イベント源 -->
+  <g font-size="12">
+    <rect x="20" y="20"  width="180" height="46" rx="8" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="110" y="40" text-anchor="middle" font-weight="bold">ファイル選択 / D&amp;D</text>
+    <text x="110" y="57" text-anchor="middle" font-size="10.5" fill="#495057">loadFile() → WASM 呼び出し</text>
+
+    <rect x="20" y="86"  width="180" height="40" rx="8" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="110" y="110" text-anchor="middle">単位セレクト (mm/cm/m)</text>
+
+    <rect x="20" y="146" width="180" height="40" rx="8" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="110" y="170" text-anchor="middle">経緯度・回転の数値入力</text>
+
+    <rect x="20" y="206" width="180" height="52" rx="8" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="110" y="228" text-anchor="middle">図面ドラッグ</text>
+    <text x="110" y="247" text-anchor="middle" font-size="10.5" fill="#495057">Shift 押下で回転モード</text>
+
+    <rect x="20" y="278" width="180" height="40" rx="8" fill="var(--ext-bg)" stroke="var(--ext-bd)" stroke-width="1.5"/>
+    <text x="110" y="302" text-anchor="middle">レイヤのチェックボックス</text>
+  </g>
+
+  <!-- 状態 -->
+  <rect x="280" y="20" width="200" height="238" rx="10" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="2"/>
+  <text x="380" y="46" text-anchor="middle" font-weight="bold" fill="#1a6b3c">状態（4変数）</text>
+  <g class="mono" font-size="12">
+    <rect x="296" y="60"  width="168" height="40" rx="5" fill="#fff" stroke="#8fce9f"/>
+    <text x="380" y="78" text-anchor="middle">drawing</text>
+    <text x="380" y="93" text-anchor="middle" font-size="10" font-family="sans-serif" fill="#495057">パース結果（図面単位）</text>
+    <rect x="296" y="108" width="168" height="30" rx="5" fill="#fff" stroke="#8fce9f"/>
+    <text x="380" y="128" text-anchor="middle">anchor（配置経緯度）</text>
+    <rect x="296" y="146" width="168" height="30" rx="5" fill="#fff" stroke="#8fce9f"/>
+    <text x="380" y="166" text-anchor="middle">rotationDeg（回転角）</text>
+    <rect x="296" y="184" width="168" height="30" rx="5" fill="#fff" stroke="#8fce9f"/>
+    <text x="380" y="204" text-anchor="middle">visibleLayers（Set）</text>
+  </g>
+  <text x="380" y="242" text-anchor="middle" font-size="10.5" fill="#1a6b3c">イベントはここを書き換えるだけ</text>
+
+  <!-- イベント→状態 矢印 -->
+  <path d="M200 43  C 240 43, 240 80, 294 80"   stroke="#3b82f6" stroke-width="1.5" fill="none" marker-end="url(#ar4)"/>
+  <path d="M200 106 C 250 106, 240 123, 294 123" stroke="#3b82f6" stroke-width="1.5" fill="none" marker-end="url(#ar4)"/>
+  <path d="M200 166 C 250 166, 240 145, 294 145" stroke="#3b82f6" stroke-width="1.5" fill="none" marker-end="url(#ar4)"/>
+  <path d="M200 232 C 250 232, 250 175, 294 168" stroke="#3b82f6" stroke-width="1.5" fill="none" marker-end="url(#ar4)"/>
+  <path d="M200 298 C 250 298, 250 199, 294 199" stroke="#3b82f6" stroke-width="1.5" fill="none" marker-end="url(#ar4)"/>
+
+  <!-- refresh -->
+  <rect x="560" y="20" width="260" height="330" rx="10" fill="var(--js-bg)" stroke="var(--js-bd)" stroke-width="2"/>
+  <text x="690" y="46" text-anchor="middle" font-weight="bold" fill="#1d4ed8">refresh({ fit })</text>
+  <g font-size="11.5">
+    <rect x="576" y="60"  width="228" height="40" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="77" text-anchor="middle">makeProjector()</text>
+    <text x="690" y="93" text-anchor="middle" font-size="10" fill="#495057">単位 + anchor + 回転から変換関数を生成</text>
+    <rect x="576" y="108" width="228" height="40" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="125" text-anchor="middle">buildGeoJson()</text>
+    <text x="690" y="141" text-anchor="middle" font-size="10" fill="#495057">全 coords に適用 → GeoJSON×3</text>
+    <rect x="576" y="156" width="228" height="30" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="176" text-anchor="middle">setData() ×3（ソース差し替え）</text>
+    <rect x="576" y="194" width="228" height="30" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="214" text-anchor="middle">text-size 式を更新（実寸表示）</text>
+    <rect x="576" y="232" width="228" height="30" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="252" text-anchor="middle">applyLayerFilter()</text>
+    <rect x="576" y="270" width="228" height="30" rx="5" fill="#fff" stroke="#93b4f8"/>
+    <text x="690" y="290" text-anchor="middle">syncAnchorInputs()（入力欄に反映）</text>
+    <rect x="576" y="308" width="228" height="30" rx="5" fill="#fff" stroke="#c9a227" stroke-dasharray="5 3"/>
+    <text x="690" y="328" text-anchor="middle">fit=true のときだけ fitBounds()</text>
+  </g>
+
+  <!-- 状態→refresh 矢印 -->
+  <path d="M480 139 C 520 139, 520 180, 558 180" stroke="#3b82f6" stroke-width="2.5" fill="none" marker-end="url(#ar4)"/>
+  <text x="519" y="128" text-anchor="middle" font-size="11" fill="#1d4ed8" font-weight="bold">毎回ここを通る</text>
+
+  <!-- 注記 -->
+  <text x="30" y="400" font-size="12" fill="#495057">・ファイル読み込みと単位変更だけ fit=true（表示範囲が激変するため再フィット）</text>
+  <text x="30" y="424" font-size="12" fill="#495057">・ドラッグ中は requestAnimationFrame で refresh() を間引き（mousemove 毎の setData は重い）</text>
+  <text x="30" y="448" font-size="12" fill="#495057">・レイヤ切替だけは例外的に setFilter のみで完結（GeoJSON 再構築なし）</text>
+</svg>
+<div class="fig-caption">図 6-1: イベント → 状態 → refresh() の単方向フロー</div>
+</div>
+
+<!-- ================================================================ -->
+<h2 id="ch7">7. MapLibre のレイヤ構成と操作の配線</h2>
+
+<p>
+  地図側は GeoJSON ソース3本と描画レイヤ4枚。1枚だけ「見えないレイヤ」があるのがポイント。
+</p>
+
+<div class="fig">
+<svg viewBox="0 0 840 300" font-size="12.5">
+  <!-- ソース -->
+  <g text-anchor="middle">
+    <rect x="40" y="40" width="180" height="44" rx="8" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="1.5"/>
+    <text x="130" y="66" class="mono">source: dwg-lines</text>
+    <rect x="40" y="130" width="180" height="44" rx="8" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="1.5"/>
+    <text x="130" y="156" class="mono">source: dwg-points</text>
+    <rect x="40" y="220" width="180" height="44" rx="8" fill="var(--data-bg)" stroke="var(--data-bd)" stroke-width="1.5"/>
+    <text x="130" y="246" class="mono">source: dwg-texts</text>
+
+    <!-- レイヤ -->
+    <rect x="330" y="16" width="230" height="44" rx="8" fill="var(--js-bg)" stroke="var(--js-bd)" stroke-width="1.5"/>
+    <text x="445" y="36" class="mono">dwg-lines（line, 1.4px）</text>
+    <text x="445" y="52" font-size="10.5" fill="#495057">line-color: ["get","color"]</text>
+
+    <rect x="330" y="70" width="230" height="44" rx="8" fill="#fff" stroke="var(--js-bd)" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="445" y="90" class="mono">dwg-lines-hit（12px 透明）</text>
+    <text x="445" y="106" font-size="10.5" fill="#495057">描画されないがヒット判定は生きる</text>
+
+    <rect x="330" y="130" width="230" height="44" rx="8" fill="var(--js-bg)" stroke="var(--js-bd)" stroke-width="1.5"/>
+    <text x="445" y="156" class="mono">dwg-points（circle）</text>
+
+    <rect x="330" y="220" width="230" height="44" rx="8" fill="var(--js-bg)" stroke="var(--js-bd)" stroke-width="1.5"/>
+    <text x="445" y="240" class="mono">dwg-texts（symbol）</text>
+    <text x="445" y="256" font-size="10.5" fill="#495057">text-size はズーム連動の実寸式</text>
+
+    <!-- 操作 -->
+    <rect x="640" y="43" width="180" height="98" rx="8" fill="var(--rust-bg)" stroke="var(--rust-bd)" stroke-width="1.5"/>
+    <text x="730" y="68" font-weight="bold" fill="#8a4a12">ドラッグ操作の受け口</text>
+    <text x="730" y="92" font-size="11">mousedown で</text>
+    <text x="730" y="110" font-size="11" class="mono">e.preventDefault()</text>
+    <text x="730" y="128" font-size="11">→ 地図は動かず図面だけ動く</text>
+  </g>
+  <!-- 線 -->
+  <g stroke="#adb5bd" stroke-width="1.5" fill="none">
+    <path d="M220 55 C 275 44, 275 44, 328 40"/>
+    <path d="M220 68 C 275 80, 275 88, 328 90"/>
+    <path d="M220 152 H 328"/>
+    <path d="M220 242 H 328"/>
+  </g>
+  <path d="M560 92 C 600 92, 600 92, 638 92" stroke="var(--rust-bd)" stroke-width="2" fill="none"/>
+</svg>
+<div class="fig-caption">図 7-1: ソースとレイヤの対応。細い線は掴めないので、透明な12px幅の当たり判定レイヤを重ねる</div>
+</div>
+
+<h3>文字の「実寸」表示</h3>
+<p>
+  CAD の文字は高さ（例: 300mm）を持つので、ズームに追随して実寸で表示したい。
+  メートル/ピクセルは <code>2^zoom</code> に反比例するので、
+  ズーム0と24の2点を base 2 の指数補間で結ぶだけで全ズームが正確になる:
+</p>
+<pre><code>"text-size": ["interpolate", ["exponential", 2], ["zoom"],
+  0,  hm × k,           // hm: 文字高さ(m), k = 1 / (156543.03 × cos φ)
+  24, hm × k × 2²⁴]</code></pre>
+
+<h3>まとめ — 全体を1行ずつで</h3>
+<table>
+  <tr><th>層</th><th>やっていること</th><th>コード</th></tr>
+  <tr><td>DWG</td><td>図形オブジェクトの DB（entities + block_records + ハンドル参照）</td><td>—</td></tr>
+  <tr><td>Rust/WASM</td><td>グラフを根から辿り、参照を展開して線分の列にコンパイル</td><td><code>wasm/src/lib.rs</code></td></tr>
+  <tr><td>境界</td><td>図面単位のままの JSON（1ファイル1回だけ生成）</td><td><code>Output</code> 構造体</td></tr>
+  <tr><td>JS</td><td>4状態 → refresh() → 局所平面近似で経緯度化 → GeoJSON</td><td><code>web/src/main.js</code></td></tr>
+  <tr><td>MapLibre</td><td>ソース3本・レイヤ4枚。正角図法なので実寸表示が破綻しない</td><td>同上</td></tr>
+</table>
+
+</main>
+</body>
+</html>

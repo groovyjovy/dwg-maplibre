@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
-use acadrust::entities::{EntityType, Insert, Text};
+use acadrust::entities::{AttributeEntity, EntityType, Insert, Text};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::{Color, Vector3};
 use serde::Serialize;
@@ -113,6 +113,58 @@ struct Extractor<'a> {
     hidden_layers: HashSet<String>,
     out: Output,
     layer_set: HashSet<String>,
+    /// 未対応で描画されなかったエンティティの型別カウント
+    skipped: HashMap<&'static str, usize>,
+}
+
+/// エンティティ型の表示名（未対応レポート用）
+fn type_name(ent: &EntityType) -> &'static str {
+    match ent {
+        EntityType::Point(_) => "POINT",
+        EntityType::Line(_) => "LINE",
+        EntityType::Circle(_) => "CIRCLE",
+        EntityType::Arc(_) => "ARC",
+        EntityType::Ellipse(_) => "ELLIPSE",
+        EntityType::Polyline(_) => "POLYLINE",
+        EntityType::Polyline2D(_) => "POLYLINE2D",
+        EntityType::Polyline3D(_) => "POLYLINE3D",
+        EntityType::LwPolyline(_) => "LWPOLYLINE",
+        EntityType::Text(_) => "TEXT",
+        EntityType::MText(_) => "MTEXT",
+        EntityType::Spline(_) => "SPLINE",
+        EntityType::Helix(_) => "HELIX",
+        EntityType::Dimension(_) => "DIMENSION",
+        EntityType::Hatch(_) => "HATCH",
+        EntityType::Solid(_) => "SOLID",
+        EntityType::Face3D(_) => "3DFACE",
+        EntityType::Insert(_) => "INSERT",
+        EntityType::Block(_) => "BLOCK",
+        EntityType::BlockEnd(_) => "ENDBLK",
+        EntityType::Ray(_) => "RAY",
+        EntityType::XLine(_) => "XLINE",
+        EntityType::Viewport(_) => "VIEWPORT",
+        EntityType::AttributeDefinition(_) => "ATTDEF",
+        EntityType::AttributeEntity(_) => "ATTRIB",
+        EntityType::Leader(_) => "LEADER",
+        EntityType::MultiLeader(_) => "MULTILEADER",
+        EntityType::MLine(_) => "MLINE",
+        EntityType::Mesh(_) => "MESH",
+        EntityType::RasterImage(_) => "IMAGE",
+        EntityType::Solid3D(_) => "3DSOLID",
+        EntityType::Region(_) => "REGION",
+        EntityType::Body(_) => "BODY",
+        EntityType::Surface(_) => "SURFACE",
+        EntityType::Table(_) => "TABLE",
+        EntityType::Tolerance(_) => "TOLERANCE",
+        EntityType::PolyfaceMesh(_) => "POLYFACEMESH",
+        EntityType::Wipeout(_) => "WIPEOUT",
+        EntityType::Shape(_) => "SHAPE",
+        EntityType::Underlay(_) => "UNDERLAY",
+        EntityType::Seqend(_) => "SEQEND",
+        EntityType::Ole2Frame(_) => "OLE2FRAME",
+        EntityType::PolygonMesh(_) => "POLYGONMESH",
+        EntityType::Unknown(_) => "UNKNOWN",
+    }
 }
 
 fn css_color(rgb: (u8, u8, u8)) -> String {
@@ -148,6 +200,7 @@ impl<'a> Extractor<'a> {
                 warnings: Vec::new(),
             },
             layer_set: HashSet::new(),
+            skipped: HashMap::new(),
         }
     }
 
@@ -253,20 +306,29 @@ impl<'a> Extractor<'a> {
                     self.emit_insert(ins, &layer, rgb, xf, depth);
                 }
             }
-            // 描画対象外
+            // ブロック属性（部屋名タグ・機器番号など）は文字として描画
+            EntityType::AttributeEntity(a) => self.emit_attribute(a, &layer, rgb, xf),
+            // 構造マーカー・定義テンプレートは描画対象外（正常なスキップ）
             EntityType::Viewport(_)
             | EntityType::Block(_)
             | EntityType::BlockEnd(_)
             | EntityType::Seqend(_)
-            | EntityType::Ray(_)
-            | EntityType::XLine(_)
-            | EntityType::AttributeDefinition(_)
-            | EntityType::Unknown(_) => {}
+            | EntityType::AttributeDefinition(_) => {}
+            // 無限線・未知エンティティは未対応としてカウント
+            EntityType::Ray(_) | EntityType::XLine(_) | EntityType::Unknown(_) => {
+                *self.skipped.entry(type_name(ent)).or_insert(0) += 1;
+            }
             // それ以外（ポリライン・円・楕円・スプライン・ハッチ・寸法など）は
-            // explode でプリミティブに分解して再帰
+            // explode でプリミティブに分解して再帰。
+            // explode が空を返す型（画像・3Dソリッド・表など）は未対応としてカウント
             other => {
-                for child in other.explode() {
-                    self.emit(&child, xf, Some((&layer, rgb)), depth + 1);
+                let children = other.explode();
+                if children.is_empty() {
+                    *self.skipped.entry(type_name(ent)).or_insert(0) += 1;
+                } else {
+                    for child in children {
+                        self.emit(&child, xf, Some((&layer, rgb)), depth + 1);
+                    }
                 }
             }
         }
@@ -288,6 +350,37 @@ impl<'a> Extractor<'a> {
             text: value.to_string(),
             at,
             height: t.height * xf.avg_scale(),
+            rotation: rotation_rad.to_degrees(),
+        });
+    }
+
+    /// ブロック属性を文字として描画する。座標は Insert と同じ空間（WCS）に
+    /// 格納されているため、Insert のローカル変換は掛けず親の xf のみ適用する。
+    fn emit_attribute(&mut self, a: &AttributeEntity, layer: &str, rgb: (u8, u8, u8), xf: &Xf) {
+        if a.flags.invisible {
+            return;
+        }
+        let value = a.value.trim();
+        if value.is_empty() {
+            return;
+        }
+        // 位置合わせ点が設定されていればそちらを優先（中央揃え等）
+        let ap = a.alignment_point;
+        let base = if ap.x != 0.0 || ap.y != 0.0 {
+            ap
+        } else {
+            a.insertion_point
+        };
+        let at = xf.apply(base.x, base.y);
+        self.grow_bounds(at);
+        self.layer_set.insert(layer.to_string());
+        let rotation_rad = a.rotation + xf.rotation();
+        self.out.texts.push(TextFeature {
+            layer: layer.to_string(),
+            color: css_color(rgb),
+            text: value.to_string(),
+            at,
+            height: a.height * xf.avg_scale(),
             rotation: rotation_rad.to_degrees(),
         });
     }
@@ -318,6 +411,19 @@ impl<'a> Extractor<'a> {
             t: [mirror * ins.insert_point.x, ins.insert_point.y],
         };
         let handles = record.entity_handles.clone();
+
+        // Insert に付属する属性（タグ文字）を描画する
+        for attr in &ins.attributes {
+            if attr.common.invisible {
+                continue;
+            }
+            let a_layer = self.effective_layer(&attr.common.layer, Some(layer));
+            if self.hidden_layers.contains(&a_layer) {
+                continue;
+            }
+            let a_rgb = self.effective_color(&attr.common.color, &a_layer, Some(rgb));
+            self.emit_attribute(attr, &a_layer, a_rgb, xf);
+        }
 
         let cols = ins.column_count.max(1) as usize;
         let rows = ins.row_count.max(1) as usize;
@@ -401,6 +507,15 @@ fn extract(doc: &acadrust::document::CadDocument) -> Output {
     let mut layers: Vec<String> = ex.layer_set.iter().cloned().collect();
     layers.sort();
     ex.out.layers = layers;
+
+    // 未対応エンティティのレポート
+    let mut skipped: Vec<(&str, usize)> = ex.skipped.iter().map(|(k, v)| (*k, *v)).collect();
+    skipped.sort();
+    for (name, count) in skipped {
+        ex.out
+            .warnings
+            .push(format!("未対応エンティティ {name} ×{count}（描画されません）"));
+    }
     if ex.out.lines.is_empty() && ex.out.texts.is_empty() && ex.out.points.is_empty() {
         ex.out.bounds = [0.0, 0.0, 0.0, 0.0];
     }
@@ -415,7 +530,35 @@ pub fn parse_dwg_to_json(bytes: &[u8]) -> Result<String, String> {
     let doc = reader
         .read()
         .map_err(|e| format!("DWG の読み込みに失敗しました: {e}"))?;
-    let out = extract(&doc);
+    let mut out = extract(&doc);
+
+    // acadrust が読み取り中に検出した問題（未実装セクション・復旧済みエラーなど）を転送。
+    // Warning タイプは進行ログ的なノイズが多いため除外し、
+    // 同一メッセージは件数に集約、種類数に上限を設ける
+    use acadrust::notification::NotificationType;
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for n in reader.notifications.iter().chain(doc.notifications.iter()) {
+        if matches!(n.notification_type, NotificationType::Warning) {
+            continue;
+        }
+        let key = format!("{}: {}", n.notification_type, n.message);
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    const MAX_NOTES: usize = 20;
+    let total_kinds = counts.len();
+    for (i, (msg, count)) in counts.into_iter().enumerate() {
+        if i >= MAX_NOTES {
+            out.warnings
+                .push(format!("…他 {} 種類のパーサ通知", total_kinds - MAX_NOTES));
+            break;
+        }
+        if count > 1 {
+            out.warnings.push(format!("{msg} ×{count}"));
+        } else {
+            out.warnings.push(msg);
+        }
+    }
+
     serde_json::to_string(&out).map_err(|e| format!("JSON 変換エラー: {e}"))
 }
 

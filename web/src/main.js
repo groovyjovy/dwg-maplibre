@@ -271,8 +271,9 @@ async function loadFile(file) {
     refresh({ fit: true });
     fitBtn.disabled = false;
     const w = drawing.warnings.length
-      ? ` / 警告 ${drawing.warnings.length} 件（コンソール参照）`
+      ? ` / 警告 ${drawing.warnings.length} 件（ホバーで表示）`
       : "";
+    statusEl.title = drawing.warnings.join("\n");
     if (drawing.warnings.length) console.warn("DWG warnings:", drawing.warnings);
     setStatus(
       `${file.name}: エンティティ ${drawing.entity_count} 件 → 線 ${drawing.lines.length} / 文字 ${drawing.texts.length} / 点 ${drawing.points.length}${w}`
