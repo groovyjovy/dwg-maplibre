@@ -595,7 +595,8 @@
   ズーム0と24の2点を base 2 の指数補間で結ぶだけで全ズームが正確になる:
 </p>
 <pre><code>"text-size": ["interpolate", ["exponential", 2], ["zoom"],
-  0,  hm × k,           // hm: 文字高さ(m), k = 1 / (156543.03 × cos φ)
+  0,  hm × k,           // hm: 文字高さ(m), k = 1 / (78271.517 × cos φ)
+                        // ※ MapLibre はズーム0で世界が512px（156543.03 は256px前提の値）
   24, hm × k × 2²⁴]</code></pre>
 
 <h3>まとめ — 全体を1行ずつで</h3>

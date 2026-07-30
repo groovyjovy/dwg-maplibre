@@ -8,9 +8,10 @@ let anchor = { lng: 139.7671, lat: 35.6812 };
 let rotationDeg = 0;
 const METERS_PER_DEG_LAT = 110574;
 const metersPerDegLon = () => 111320 * Math.cos((anchor.lat * Math.PI) / 180);
-// z=0 での 1px あたりのメートル数（anchor 緯度）
+// z=0 での 1px あたりのメートル数（anchor 緯度）。
+// MapLibre GL はズーム0で世界が 512px（256pxタイル前提の 156543.03 の半分）
 const metersPerPixelZ0 = () =>
-  156543.03392 * Math.cos((anchor.lat * Math.PI) / 180);
+  78271.51696 * Math.cos((anchor.lat * Math.PI) / 180);
 
 const statusEl = document.getElementById("status");
 const fileInput = document.getElementById("file-input");

@@ -187,13 +187,18 @@ map.on("mousedown", "dwg-lines-hit", (e) => {
 CADの文字には高さ（例: 300mm）があるので、ズームに合わせて実寸で表示したい。`text-size` に指数補間の式を入れると、ズーム0と24の2点を base 2 の指数補間で結ぶだけで全ズームで正確な実寸になります（メートル/ピクセルが `2^zoom` に反比例するため）。
 
 ```js
-const k = 1 / (156543.03392 * Math.cos((anchor.lat * Math.PI) / 180));
+// MapLibre GL はズーム0で世界が512px。よく見る 156543.03（256px前提）の半分
+const k = 1 / (78271.51696 * Math.cos((anchor.lat * Math.PI) / 180));
 "text-size": [
   "interpolate", ["exponential", 2], ["zoom"],
   0,  ["*", ["get", "hm"], k],          // hm: 文字高さ（m）
   24, ["*", ["get", "hm"], k * 2 ** 24],
 ],
 ```
+
+:::message alert
+定数に注意。Web地図の解説によく出てくる「ズーム0の赤道で 156543.03392 m/px」は**256pxタイル1枚=世界**という古典Web地図（Google/Leaflet）の定義です。MapLibre GL（Mapbox GL系）は**ズーム0で世界が512px**なので、m/pxはその半分の `78271.51696` を使います。最初156543で実装してしまい、文字が半分のサイズで描画されていました。`map.project()` で既知距離を投影して実測すると一発で検証できます。
+:::
 
 ## 日本語ラベル問題: グリフ33MBをどう削るか
 
